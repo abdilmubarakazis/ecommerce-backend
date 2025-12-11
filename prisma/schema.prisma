@@ -1,0 +1,622 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+/**
+ * =========================
+ * CORE (punya kamu)
+ * =========================
+ */
+
+model User {
+  id        Int      @id @default(autoincrement())
+  name      String
+  email     String   @unique
+  password  String
+  role      Role     @default(USER)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  orders            Order[]
+  addresses         Address[]
+  reviews           Review[]
+  cart              Cart?
+  wishlists         Wishlist[]
+  tokens            RefreshToken[]
+  audits            AuditLog[]
+  notifications     Notification[]
+  couponRedemptions CouponRedemption[]
+}
+
+model Category {
+  id        Int      @id @default(autoincrement())
+  name      String
+  slug      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  products Product[]
+}
+
+model Product {
+  id              Int     @id @default(autoincrement())
+  name            String
+  slug            String  @unique
+  description     String?
+  longDescription String?
+  price           Int
+  stock           Int?
+  isActive        Boolean @default(true)
+
+  image          String?
+  images         Json?
+  colors         Json?
+  sizes          Json?
+  sizeChartImage String?
+  colorImages    Json?
+
+  categoryId Int
+  category   Category @relation(fields: [categoryId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  orderItems     OrderItem[]
+  variants       ProductVariant[]
+  productImages  ProductImage[]
+  reviews        Review[]
+  inventoryMoves InventoryMovement[]
+
+  // ✅ opposite relations untuk CartItem & WishlistItem
+  cartItems     CartItem[]
+  wishlistItems WishlistItem[]
+
+  @@index([categoryId])
+  @@index([isActive])
+  @@index([createdAt])
+}
+
+model Order {
+  id     Int         @id @default(autoincrement())
+  code   String      @unique
+  status OrderStatus @default(PENDING)
+  total  Int
+
+  userId Int?
+  user   User? @relation(fields: [userId], references: [id])
+
+  // snapshot shipping info (optional, biar tetap ada walau address berubah)
+  shippingName    String?
+  shippingPhone   String?
+  shippingAddress String?
+
+  items    OrderItem[]
+  payment  Payment?
+  shipment Shipment?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // ✅ opposite relation untuk InventoryMovement.refOrderId
+  inventoryMoves InventoryMovement[]
+
+  // ✅ opposite relation untuk CouponRedemption.orderId
+  couponRedemption CouponRedemption?
+
+  @@index([userId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model OrderItem {
+  id        Int   @id @default(autoincrement())
+  orderId   Int
+  productId Int
+  variantId Int?
+  qty       Int
+  price     Int
+  variant   Json?
+
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
+
+  // kalau kamu pakai ProductVariant
+  productVariant ProductVariant? @relation(fields: [variantId], references: [id])
+
+  @@index([orderId])
+  @@index([productId])
+  @@index([variantId])
+}
+
+/**
+ * =========================
+ * ADDRESS & SHIPPING
+ * =========================
+ */
+
+model Address {
+  id         Int     @id @default(autoincrement())
+  userId     Int
+  label      String? // "Rumah", "Kantor"
+  name       String
+  phone      String
+  address1   String
+  address2   String?
+  city       String
+  province   String
+  postalCode String
+  country    String  @default("ID")
+  isDefault  Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([isDefault])
+}
+
+model Shipment {
+  id      Int            @id @default(autoincrement())
+  orderId Int            @unique
+  status  ShipmentStatus @default(PENDING)
+
+  courier     String? // "JNE", "SiCepat", etc
+  service     String? // "REG", "YES"
+  trackingNo  String?
+  shippingFee Int     @default(0)
+
+  shippedAt   DateTime?
+  deliveredAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@index([courier])
+}
+
+/**
+ * =========================
+ * PAYMENT (Midtrans, dll)
+ * =========================
+ */
+
+model Payment {
+  id       Int             @id @default(autoincrement())
+  orderId  Int             @unique
+  provider PaymentProvider @default(MIDTRANS)
+  status   PaymentStatus   @default(PENDING)
+  amount   Int
+
+  // midtrans fields (opsional)
+  snapToken     String?
+  redirectUrl   String?
+  transactionId String? // dari provider
+  rawResponse   Json? // simpan payload response
+
+  paidAt    DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  order Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  logs  PaymentLog[]
+
+  @@index([status])
+  @@index([provider])
+}
+
+model PaymentLog {
+  id        Int      @id @default(autoincrement())
+  paymentId Int
+  event     String // "webhook", "create", etc
+  payload   Json?
+  createdAt DateTime @default(now())
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@index([paymentId])
+  @@index([createdAt])
+}
+
+/**
+ * =========================
+ * PRODUCT VARIANT & IMAGES (lebih proper)
+ * =========================
+ */
+
+model ProductVariant {
+  id        Int @id @default(autoincrement())
+  productId Int
+
+  sku   String? @unique
+  color String?
+  size  String?
+
+  price Int? // override (optional)
+  stock Int? // stock per variant
+
+  isActive Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  product    Product        @relation(fields: [productId], references: [id], onDelete: Cascade)
+  images     ProductImage[]
+  orderItems OrderItem[]
+
+  // ✅ opposite relations untuk CartItem, WishlistItem, InventoryMovement
+  cartItems      CartItem[]
+  wishlistItems  WishlistItem[]
+  inventoryMoves InventoryMovement[]
+
+  @@index([productId])
+  @@index([color])
+  @@index([size])
+  @@index([isActive])
+}
+
+model ProductImage {
+  id        Int  @id @default(autoincrement())
+  productId Int
+  variantId Int?
+
+  url  String
+  alt  String?
+  sort Int     @default(0)
+
+  createdAt DateTime @default(now())
+
+  product Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@index([productId])
+  @@index([variantId])
+  @@index([sort])
+}
+
+/**
+ * =========================
+ * INVENTORY MOVEMENT
+ * =========================
+ */
+
+model InventoryMovement {
+  id        Int  @id @default(autoincrement())
+  productId Int
+  variantId Int?
+
+  type       InventoryMoveType
+  qty        Int
+  reason     String?
+  refOrderId Int? // kalau perubahan stok karena order
+
+  createdAt DateTime @default(now())
+
+  product Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  order   Order?          @relation(fields: [refOrderId], references: [id], onDelete: SetNull)
+
+  @@index([productId])
+  @@index([variantId])
+  @@index([refOrderId])
+  @@index([createdAt])
+}
+
+/**
+ * =========================
+ * CART (server-side)
+ * =========================
+ */
+
+model Cart {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user  User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items CartItem[]
+}
+
+model CartItem {
+  id        Int   @id @default(autoincrement())
+  cartId    Int
+  productId Int
+  variantId Int?
+  qty       Int   @default(1)
+  // snapshot variant tambahan kalau perlu
+  variant   Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  cart           Cart            @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  product        Product         @relation(fields: [productId], references: [id])
+  productVariant ProductVariant? @relation(fields: [variantId], references: [id])
+
+  @@unique([cartId, productId, variantId])
+  @@index([cartId])
+  @@index([productId])
+  @@index([variantId])
+}
+
+/**
+ * =========================
+ * WISHLIST
+ * =========================
+ */
+
+model Wishlist {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  name      String   @default("Wishlist")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user  User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items WishlistItem[]
+
+  @@index([userId])
+}
+
+model WishlistItem {
+  id         Int  @id @default(autoincrement())
+  wishlistId Int
+  productId  Int
+  variantId  Int?
+
+  createdAt DateTime @default(now())
+
+  wishlist Wishlist        @relation(fields: [wishlistId], references: [id], onDelete: Cascade)
+  product  Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variant  ProductVariant? @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@unique([wishlistId, productId, variantId])
+  @@index([wishlistId])
+  @@index([productId])
+  @@index([variantId])
+}
+
+/**
+ * =========================
+ * REVIEW / RATING
+ * =========================
+ */
+
+model Review {
+  id        Int          @id @default(autoincrement())
+  userId    Int
+  productId Int
+  rating    Int // 1..5
+  title     String?
+  comment   String?
+  photos    Json?
+  status    ReviewStatus @default(PUBLISHED)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, productId]) // biar 1 user 1 review per produk
+  @@index([userId])
+  @@index([productId])
+  @@index([rating])
+  @@index([status])
+}
+
+/**
+ * =========================
+ * COUPON / PROMO
+ * =========================
+ */
+
+model Coupon {
+  id          Int        @id @default(autoincrement())
+  code        String     @unique
+  type        CouponType
+  value       Int // percent (1..100) atau fixed amount
+  minSpend    Int? // minimal belanja
+  maxDiscount Int? // untuk percent
+  startAt     DateTime?
+  endAt       DateTime?
+  usageLimit  Int? // total global
+  usedCount   Int        @default(0)
+  isActive    Boolean    @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  redemptions CouponRedemption[]
+
+  @@index([isActive])
+  @@index([startAt])
+  @@index([endAt])
+}
+
+model CouponRedemption {
+  id       Int      @id @default(autoincrement())
+  couponId Int
+  userId   Int?
+  orderId  Int?     @unique
+  usedAt   DateTime @default(now())
+
+  coupon Coupon @relation(fields: [couponId], references: [id], onDelete: Cascade)
+  user   User?  @relation(fields: [userId], references: [id], onDelete: SetNull)
+  order  Order? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([couponId])
+  @@index([userId])
+}
+
+/**
+ * =========================
+ * CONTENT / LANDING
+ * =========================
+ */
+
+model Banner {
+  id       Int     @id @default(autoincrement())
+  title    String
+  image    String
+  desc     String?
+  cta      String?
+  href     String?
+  isActive Boolean @default(true)
+  sort     Int     @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([isActive])
+  @@index([sort])
+}
+
+/**
+ * =========================
+ * NOTIFICATIONS
+ * =========================
+ */
+
+model Notification {
+  id      Int                @id @default(autoincrement())
+  userId  Int?
+  type    NotificationType
+  title   String
+  message String?
+  payload Json?
+  status  NotificationStatus @default(QUEUED)
+
+  createdAt DateTime  @default(now())
+  sentAt    DateTime?
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+/**
+ * =========================
+ * AUTH: refresh tokens (opsional)
+ * =========================
+ */
+
+model RefreshToken {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  token     String   @unique
+  revoked   Boolean  @default(false)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+/**
+ * =========================
+ * ADMIN AUDIT LOG
+ * =========================
+ */
+
+model AuditLog {
+  id        Int      @id @default(autoincrement())
+  userId    Int?
+  action    String // "CREATE_PRODUCT", "UPDATE_ORDER_STATUS", etc
+  entity    String? // "Product", "Order"
+  entityId  Int?
+  meta      Json?
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+}
+
+/**
+ * =========================
+ * ENUMS
+ * =========================
+ */
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  SHIPPED
+  DONE
+  CANCELED
+}
+
+enum ShipmentStatus {
+  PENDING
+  PACKED
+  SHIPPED
+  DELIVERED
+  RETURNED
+  CANCELED
+}
+
+enum PaymentProvider {
+  MIDTRANS
+  MANUAL
+  OTHER
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  EXPIRED
+  REFUNDED
+}
+
+enum InventoryMoveType {
+  IN
+  OUT
+  ADJUSTMENT
+}
+
+enum ReviewStatus {
+  PUBLISHED
+  HIDDEN
+}
+
+enum CouponType {
+  PERCENT
+  FIXED
+}
+
+enum NotificationType {
+  ORDER
+  PAYMENT
+  PROMO
+  SYSTEM
+}
+
+enum NotificationStatus {
+  QUEUED
+  SENT
+  FAILED
+  READ
+}
